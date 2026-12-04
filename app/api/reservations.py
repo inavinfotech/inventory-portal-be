@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from app.auth.deps import get_authenticated_user
 from app.models.reservation import Reservation, ReservationCreate
 from app.services.reservation_service import reservation_service
 
-router = APIRouter(prefix="/inventory", tags=["reservations"])
+router = APIRouter(prefix="/inventory", tags=["reservations"], dependencies=[Depends(get_authenticated_user)])
 
 
 @router.post("/reserve", response_model=Reservation, status_code=status.HTTP_201_CREATED)

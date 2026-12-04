@@ -8,28 +8,38 @@ import uuid
 class ReservationService:
 
     @staticmethod
-    async def get_available_stock(product_id: str, variant_id: Optional[str] = None) -> int:
-        physical_stock = await stock_service.get_stock(product_id, variant_id)
-        async with db_helper.get_db_connection() as db:
-            query = "SELECT SUM(quantity) FROM reservations WHERE product_id = ? AND status = 'RESERVED'"
-            params: list = [product_id]
+    async def get_available_stock(product_id: str, variant_id: Optional[str] = None, db: Optional[aiosqlite.Connection] = None) -> int:
+        async def _compute(conn: aiosqlite.Connection) -> int:
+            inv_q = "SELECT COALESCE(SUM(quantity), 0) FROM inventory WHERE product_id = ?"
+            inv_params: list = [product_id]
+            res_q = "SELECT COALESCE(SUM(quantity), 0) FROM reservations WHERE product_id = ? AND status = 'RESERVED'"
+            res_params: list = [product_id]
             if variant_id:
-                query += " AND variant_id = ?"
-                params.append(variant_id)
+                inv_q += " AND variant_id = ?"
+                inv_params.append(variant_id)
+                res_q += " AND variant_id = ?"
+                res_params.append(variant_id)
             else:
-                query += " AND variant_id IS NULL"
+                inv_q += " AND variant_id IS NULL"
+                res_q += " AND variant_id IS NULL"
 
-            async with db.execute(query, params) as cursor:
-                row = await cursor.fetchone()
-                reserved_stock = row[0] if row[0] else 0
-                return physical_stock - reserved_stock
+            async with conn.execute(inv_q, inv_params) as c1:
+                physical_stock = (await c1.fetchone())[0] or 0
+            async with conn.execute(res_q, res_params) as c2:
+                reserved_stock = (await c2.fetchone())[0] or 0
+            return physical_stock - reserved_stock
+
+        if db is not None:
+            return await _compute(db)
+        async with db_helper.get_db_connection() as conn:
+            return await _compute(conn)
 
     @staticmethod
     async def create_reservation(product_id: str, qty: int, variant_id: Optional[str] = None) -> dict:
         async with db_helper.get_db_connection() as db:
             await db.execute("BEGIN IMMEDIATE")
             try:
-                available = await ReservationService.get_available_stock(product_id, variant_id)
+                available = await ReservationService.get_available_stock(product_id, variant_id, db=db)
                 if available < qty:
                     variant_info = f" for variant {variant_id}" if variant_id else ""
                     raise ValueError(

@@ -34,7 +34,7 @@ class Settings(BaseSettings):
             return v
         return ["*"]
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding='utf-8', case_sensitive=True)
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding='utf-8', case_sensitive=True, extra="ignore")
 
     def __init__(self, **values):
         super().__init__(**values)

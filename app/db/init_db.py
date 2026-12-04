@@ -12,9 +12,12 @@ async def init_db():
     else:
         db_path = raw_path
     print(f"Using DB path: {db_path}")
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=15.0) as db:
         await db.execute("PRAGMA journal_mode=WAL;")
+        await db.execute("PRAGMA synchronous=NORMAL;")
+        await db.execute("PRAGMA busy_timeout=5000;")
         await db.execute("PRAGMA foreign_keys = ON;")
+        await db.execute("PRAGMA cache_size=-64000;")
 
         # ------------------------------------------------------------------ #
         #  Applications table (API Auth)                                       #

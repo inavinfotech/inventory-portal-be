@@ -1,6 +1,6 @@
 from typing import List, Optional, Tuple
 from app.db.database import db_helper
-from app.schemas.application import ApplicationCreate
+from app.schemas.application import ApplicationCreate, ApplicationUpdate
 from app.auth.security import get_secret_hash, generate_api_key, generate_api_secret
 import aiosqlite
 from datetime import datetime, timezone
@@ -52,6 +52,40 @@ class ApplicationService:
             
         db_app = await ApplicationService.get_application_by_id(app_id)
         return db_app, plain_secret
+
+    @staticmethod
+    async def update_application(app_id: str, payload: ApplicationUpdate) -> Optional[dict]:
+        updates = payload.model_dump(exclude_unset=True)
+        if not updates:
+            return await ApplicationService.get_application_by_id(app_id)
+        cols = []
+        vals = []
+        for k, v in updates.items():
+            cols.append(f"{k} = ?")
+            vals.append(int(v) if isinstance(v, bool) else v)
+        vals.append(app_id)
+        async with db_helper.get_db_connection() as db:
+            await db.execute(
+                f"UPDATE applications SET {', '.join(cols)}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL",
+                vals,
+            )
+            await db.commit()
+        return await ApplicationService.get_application_by_id(app_id)
+
+    @staticmethod
+    async def regenerate_secret(app_id: str) -> Tuple[Optional[dict], Optional[str]]:
+        existing = await ApplicationService.get_application_by_id(app_id)
+        if not existing or existing.get("deleted_at"):
+            return None, None
+        plain_secret = generate_api_secret()
+        hashed_secret = get_secret_hash(plain_secret)
+        async with db_helper.get_db_connection() as db:
+            await db.execute(
+                "UPDATE applications SET api_secret = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (hashed_secret, app_id),
+            )
+            await db.commit()
+        return await ApplicationService.get_application_by_id(app_id), plain_secret
 
     @staticmethod
     async def delete_application(app_id: str) -> bool:

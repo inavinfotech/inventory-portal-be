@@ -20,9 +20,9 @@ class Database:
 
     @asynccontextmanager
     async def get_db_connection(self):
-        db = await aiosqlite.connect(self.db_path)
+        db = await aiosqlite.connect(self.db_path, timeout=15.0)
         await db.execute("PRAGMA foreign_keys = ON;")
-        await db.execute("PRAGMA journal_mode=WAL;")
+        await db.execute("PRAGMA busy_timeout = 5000;")
         db.row_factory = aiosqlite.Row
         try:
             yield db

@@ -196,6 +196,102 @@ class ProductService:
     # ------------------------------------------------------------------ #
 
     @staticmethod
+    async def _hydrate_products_batch(db: aiosqlite.Connection, products: List[dict]) -> List[dict]:
+        """Batch-load variant_types, options, variants, and option assignments (eliminates N+1)."""
+        if not products:
+            return products
+        p_ids = [p["id"] for p in products]
+        placeholders = ", ".join(["?"] * len(p_ids))
+
+        vt_by_product: Dict[str, List[dict]] = {pid: [] for pid in p_ids}
+        vt_by_id: Dict[str, dict] = {}
+        async with db.execute(
+            f"SELECT id, product_id, name, display_order FROM variant_types WHERE product_id IN ({placeholders}) ORDER BY display_order, name",
+            p_ids,
+        ) as cur:
+            for vt_id, prod_id, name, order in await cur.fetchall():
+                vt_obj = {
+                    "id": vt_id,
+                    "product_id": prod_id,
+                    "name": name,
+                    "display_order": order,
+                    "options": [],
+                }
+                vt_by_id[vt_id] = vt_obj
+                vt_by_product[prod_id].append(vt_obj)
+
+        if vt_by_id:
+            vt_placeholders = ", ".join(["?"] * len(vt_by_id))
+            async with db.execute(
+                f"SELECT variant_type_id, value FROM variant_options WHERE variant_type_id IN ({vt_placeholders}) ORDER BY display_order, value",
+                list(vt_by_id.keys()),
+            ) as cur:
+                for vt_id, val in await cur.fetchall():
+                    if vt_id in vt_by_id:
+                        vt_by_id[vt_id]["options"].append(val)
+
+        variants_by_product: Dict[str, List[dict]] = {pid: [] for pid in p_ids}
+        variants_by_id: Dict[str, dict] = {}
+        async with db.execute(
+            f"""
+            SELECT pv.id, pv.product_id, pv.sku, pv.price, pv.mrp, pv.created_at, pv.updated_at, pv.images,
+                   COALESCE(i.quantity, 0) as stock,
+                   COALESCE((
+                       SELECT SUM(r.quantity) FROM reservations r
+                       WHERE r.variant_id = pv.id AND r.status = 'RESERVED'
+                   ), 0) as reserved
+            FROM product_variants pv
+            LEFT JOIN inventory i ON pv.id = i.variant_id
+            WHERE pv.product_id IN ({placeholders})
+            """,
+            p_ids,
+        ) as cur:
+            for row in await cur.fetchall():
+                v_images = []
+                if row[7]:
+                    try:
+                        v_images = json.loads(row[7])
+                    except Exception:
+                        v_images = []
+                v_obj = {
+                    "id": row[0],
+                    "product_id": row[1],
+                    "sku": row[2],
+                    "price": row[3],
+                    "mrp": row[4],
+                    "created_at": row[5],
+                    "updated_at": row[6],
+                    "images": v_images,
+                    "stock": row[8],
+                    "reserved": row[9],
+                    "attributes": {},
+                }
+                variants_by_id[row[0]] = v_obj
+                variants_by_product[row[1]].append(v_obj)
+
+        if variants_by_id:
+            v_placeholders = ", ".join(["?"] * len(variants_by_id))
+            async with db.execute(
+                f"""
+                SELECT voa.variant_id, vt.name, vo.value
+                FROM variant_option_assignments voa
+                JOIN variant_options vo ON voa.variant_option_id = vo.id
+                JOIN variant_types vt ON vo.variant_type_id = vt.id
+                WHERE voa.variant_id IN ({v_placeholders})
+                ORDER BY vt.display_order, vt.name
+                """,
+                list(variants_by_id.keys()),
+            ) as cur:
+                for vid, tname, oval in await cur.fetchall():
+                    if vid in variants_by_id:
+                        variants_by_id[vid]["attributes"][tname] = oval
+
+        for p in products:
+            p["variant_types"] = vt_by_product.get(p["id"], [])
+            p["variants"] = variants_by_product.get(p["id"], [])
+        return products
+
+    @staticmethod
     async def get_products(limit: int = 10, offset: int = 0, search: Optional[str] = None) -> Tuple[List[dict], int]:
         async with db_helper.get_db_connection() as db:
             if search and search.strip():
@@ -234,13 +330,8 @@ class ProductService:
                 ) as cursor:
                     rows = await cursor.fetchall()
 
-            items = []
-            for row in rows:
-                product = ProductService._process_product_row(row)
-                product["variant_types"] = await ProductService._get_variant_types_for_product(db, product["id"])
-                product["variants"] = await ProductService._get_variants_for_product(db, product["id"])
-                items.append(product)
-
+            items = [ProductService._process_product_row(row) for row in rows]
+            await ProductService._hydrate_products_batch(db, items)
             return items, total
 
     @staticmethod

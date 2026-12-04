@@ -1,15 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
+from app.auth.deps import require_human_auth
 from app.schemas.application import (
     ApplicationCreate,
+    ApplicationUpdate,
     Application as ApplicationSchema,
-    AppStatusUpdate,
-    AppModeUpdate,
-    AppDomainsUpdate,
 )
 from app.services.application_service import application_service
 
-router = APIRouter(prefix="/apps", tags=["Applications"])
+router = APIRouter(prefix="/apps", tags=["Applications"], dependencies=[Depends(require_human_auth)])
 
 @router.post("", response_model=ApplicationSchema, status_code=status.HTTP_201_CREATED)
 async def create_app(app_in: ApplicationCreate):
@@ -30,6 +29,24 @@ async def get_app(app_id: str):
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     return app
+
+@router.put("/{app_id}", response_model=ApplicationSchema)
+async def update_app(app_id: str, payload: ApplicationUpdate):
+    updated = await application_service.update_application(app_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return updated
+
+
+@router.post("/{app_id}/regenerate-secret", response_model=ApplicationSchema)
+async def regenerate_secret(app_id: str):
+    db_app, plain_secret = await application_service.regenerate_secret(app_id)
+    if not db_app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    response_data = dict(db_app)
+    response_data["api_secret"] = plain_secret
+    return response_data
+
 
 @router.delete("/{app_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_app(app_id: str):
