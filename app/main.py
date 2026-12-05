@@ -45,7 +45,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-apply_standard_middleware(app, cors_origins=settings.ALLOWED_ORIGINS, rate_limit_rpm=400)
+apply_standard_middleware(app, rate_limit_rpm=400)
 app.add_middleware(StructuredLoggingMiddleware)
 
 # Add Error Handlers

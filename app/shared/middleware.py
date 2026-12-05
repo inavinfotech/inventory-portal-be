@@ -1,15 +1,23 @@
 import json
+import logging
 import os
+import re
 import time
 from collections import OrderedDict, deque
 from threading import Lock
-from typing import Awaitable, Callable, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=False)
+except ImportError:
+    pass
 
 
 class BoundedRateLimitMiddleware(BaseHTTPMiddleware):
@@ -78,7 +86,11 @@ def parse_cors_origins(extra_origins: Optional[List[str]] = None) -> List[str]:
     if extra_origins:
         for o in extra_origins:
             normalized = _normalize_origin(o)
-            if normalized and normalized not in origins:
+            if not normalized:
+                continue
+            if normalized == "*" and origins:
+                continue
+            if normalized not in origins:
                 origins.append(normalized)
 
     if not origins:
@@ -123,10 +135,23 @@ def apply_standard_middleware(
     )
 
     @app.exception_handler(Exception)
-    async def _safe_exception_handler(_request: Request, exc: Exception):
+    async def _safe_exception_handler(request: Request, exc: Exception):
+        logging.getLogger("portal.middleware").exception(
+            "Unhandled exception on %s %s", request.method, request.url.path
+        )
+        headers: Dict[str, str] = {}
+        origin = request.headers.get("origin")
+        if origin:
+            if not allow_creds:
+                headers["Access-Control-Allow-Origin"] = "*"
+            elif origin in origins or (origin_regex and re.match(origin_regex, origin)):
+                headers["Access-Control-Allow-Origin"] = origin
+                headers["Access-Control-Allow-Credentials"] = "true"
+                headers["Vary"] = "Origin"
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error"},
+            headers=headers,
         )
 
 
