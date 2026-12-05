@@ -55,6 +55,11 @@ class BoundedRateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+def _normalize_origin(origin: str) -> str:
+    cleaned = origin.strip()
+    return "*" if cleaned == "*" else cleaned.rstrip("/")
+
+
 def parse_cors_origins(extra_origins: Optional[List[str]] = None) -> List[str]:
     env_val = os.getenv("CORS_ORIGINS") or os.getenv("ALLOWED_ORIGINS") or ""
     origins: List[str] = []
@@ -64,16 +69,17 @@ def parse_cors_origins(extra_origins: Optional[List[str]] = None) -> List[str]:
             try:
                 parsed = json.loads(raw)
                 if isinstance(parsed, list):
-                    origins.extend(str(o).strip() for o in parsed if str(o).strip())
+                    origins.extend(_normalize_origin(str(o)) for o in parsed if str(o).strip())
             except Exception:
                 pass
         else:
-            origins.extend(o.strip() for o in raw.split(",") if o.strip())
+            origins.extend(_normalize_origin(o) for o in raw.split(",") if o.strip())
 
     if extra_origins:
         for o in extra_origins:
-            if o and o not in origins:
-                origins.append(o)
+            normalized = _normalize_origin(o)
+            if normalized and normalized not in origins:
+                origins.append(normalized)
 
     if not origins:
         origins = [
@@ -113,6 +119,7 @@ def apply_standard_middleware(
         allow_credentials=allow_creds,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Total-Count"],
     )
 
     @app.exception_handler(Exception)
