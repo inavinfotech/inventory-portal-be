@@ -94,12 +94,22 @@ def apply_standard_middleware(
     """Attach GZip compression, safe CORS, bounded rate-limit, and safe 500 handler."""
     origins = parse_cors_origins(cors_origins)
     allow_creds = "*" not in origins
+    has_localhost = any(
+        o.startswith(("http://localhost", "https://localhost", "http://127.0.0.1", "https://127.0.0.1"))
+        for o in origins
+    )
+    origin_regex = (
+        r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        if (has_localhost and allow_creds)
+        else None
+    )
 
     app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(BoundedRateLimitMiddleware, requests_per_minute=rate_limit_rpm)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
+        allow_origin_regex=origin_regex,
         allow_credentials=allow_creds,
         allow_methods=["*"],
         allow_headers=["*"],
